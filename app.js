@@ -66,7 +66,19 @@ async function demo(){
     }finally{image.close();map.close()}
   }catch(e){if(id===generation)status.textContent='Błąd demonstracji. Możesz otworzyć własne zdjęcie. '+e.message}
 }
-function openVolume(file,id){
+async function volumeDemo(){
+  const id=++generation;stopWorker();
+  status.textContent='Wczytywanie rekonstrukcji Apollo 11…';
+  try{
+    const response=await fetch('media/apollo-3dgs.ply.gz');
+    if(!response.ok)throw Error('HTTP '+response.status);
+    const packed=await response.blob(),magic=new Uint8Array(await packed.slice(0,2).arrayBuffer());
+    const ply=magic[0]===31&&magic[1]===139
+      ?await new Response(packed.stream().pipeThrough(new DecompressionStream('gzip'))).blob():packed;
+    if(id===generation)openVolume(ply,id,'Apollo 11 · 3DGS');
+  }catch(e){if(id===generation)status.textContent='Nie udało się otworzyć demonstracji 3DGS. '+e.message}
+}
+function openVolume(file,id,title=file.name){
   status.textContent='Odczytywanie geometrii 3DGS…';
   worker=new Worker(new URL('./ply-worker.js',import.meta.url),{type:'module'});
   function failed(reason){if(id===generation){stopWorker();status.textContent='Nie udało się otworzyć sceny. '+reason}}
@@ -77,7 +89,7 @@ function openVolume(file,id){
     try{
       renderer.setScene(data);focalRatio=data.focal/Math.max(data.width,data.height);
       aspect=data.width/data.height;focusDistance=data.focus;reset();
-      $('scene').textContent=file.name;$('count').textContent=renderer.count.toLocaleString('pl-PL')+' splatów';
+      $('scene').textContent=title;$('count').textContent=renderer.count.toLocaleString('pl-PL')+' splatów';
       status.textContent='Scena 3DGS gotowa do zwiedzania.';stopWorker();
     }catch(e){failed(e.message)}
   };
@@ -198,12 +210,14 @@ async function enter(){
 }
 function start(){
   if(!gl)throw Error('Urządzenie wymaga obsługi WebGL 2.');
-  renderer=new Renderer(gl);demo();support();
+  renderer=new Renderer(gl);
+  if(location.hash==='#3dgs')volumeDemo();else demo();
+  support();
   if(['localhost','127.0.0.1'].includes(location.hostname)){
     fetch('/api/studio').then(r=>r.ok?r.json():null).then(info=>{if(info?.sharp)$('studioMode').hidden=false}).catch(()=>{});
   }
   $('pick').onclick=()=>$('file').click();$('file').onchange=e=>{load(e.target.files[0]);e.target.value=''};
-  $('demo').onclick=demo;$('reset').onclick=reset;vr.onclick=enter;
+  $('demo').onclick=demo;$('volumeDemo').onclick=volumeDemo;$('reset').onclick=reset;vr.onclick=enter;
   canvas.onpointerdown=e=>{canvas.focus();canvas.setPointerCapture(e.pointerId)};
   canvas.onpointermove=e=>{
     if(!canvas.hasPointerCapture(e.pointerId))return;

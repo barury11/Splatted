@@ -2,6 +2,8 @@
 
 [Otwórz Splatted na Quest 2](https://barury11.github.io/Splatted/). Wybierz **Otwórz zdjęcie lub PLY**, poczekaj na gotową scenę i wybierz **Wejdź do VR**. Demo Apollo 11 zawiera wcześniej obliczoną mapę głębi i uruchamia się bez pobierania modelu. [Fotografia NASA AS11-40-5903](https://images.nasa.gov/details/as11-40-5903).
 
+[Otwórz rekonstrukcję Apollo 11 w 3DGS](https://barury11.github.io/Splatted/#3dgs). Przyciski **Demo ze zdjęcia** i **Demo 3DGS** pokazują ten sam kadr przetworzony obiema metodami. Wariant 3DGS został wcześniej przeliczony modelem SHARP na komputerze. Na goglach pobiera się gotowa scena (około 6 MB).
+
 ## Zdjęcie bezpośrednio na goglach
 
 Model Depth Anything V2 Small przewiduje mapę głębi w przeglądarce. Pierwsze uruchomienie pobiera model przez internet. Aparat rejestruje szczegóły koloru w wyższej rozdzielczości niż geometria, dlatego renderer przenosi zdjęcie o dłuższym boku do 2048 px na pochylone splaty Gaussa. Kierunki powierzchni wynikają z sąsiednich głębokości. Osobna warstwa przedłuża tło za sylwetkami, wykorzystując kolory z dalszej strony krawędzi. Zdjęcie pozostaje na goglach.

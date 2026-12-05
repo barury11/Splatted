@@ -19,6 +19,7 @@ ASSETS = {
     "/style.css": ("style.css", "text/css"),
     **{"/" + name: (name, "text/javascript") for name in
        ("app.js", "scene.js", "renderer.js", "depth-worker.js", "ply-worker.js")},
+    "/media/apollo-3dgs.ply.gz": ("media/apollo-3dgs.ply.gz", "application/gzip"),
     "/media/apollo.jpg": ("media/apollo.jpg", "image/jpeg"),
     "/media/apollo-depth.png": ("media/apollo-depth.png", "image/png"),
 }
