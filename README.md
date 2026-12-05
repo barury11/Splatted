@@ -6,7 +6,7 @@
 
 ## Zdjęcie bezpośrednio na goglach
 
-Model Depth Anything V2 Small przewiduje mapę głębi w przeglądarce. Pierwsze uruchomienie pobiera model przez internet. Aparat rejestruje szczegóły koloru w wyższej rozdzielczości niż geometria, dlatego renderer przenosi zdjęcie o dłuższym boku do 2048 px na pochylone splaty Gaussa. Kierunki powierzchni wynikają z sąsiednich głębokości. Osobna warstwa przedłuża tło za sylwetkami, wykorzystując kolory z dalszej strony krawędzi. Zdjęcie pozostaje na goglach.
+Model Depth Anything V2 Small przewiduje mapę głębi w przeglądarce. Pierwsze uruchomienie pobiera model przez internet. Po analizie pełnego kadru można już wejść do VR. Przy większych zdjęciach model dodatkowo analizuje cztery nakładające się zbliżenia i wyrównuje ich głębię do całej sceny. Jeśli kończy to podczas sesji VR, aplikacja stosuje nową geometrię po wyjściu z sesji. Aparat rejestruje szczegóły koloru w wyższej rozdzielczości niż geometria, dlatego renderer przenosi zdjęcie o dłuższym boku do 2048 px na pochylone splaty Gaussa. Płaskie powierzchnie zajmują większe splaty, a kontury mniejsze. Przy krawędzi głębokość ogranicza zasięg splatu, żeby kolor pierwszego planu nie rozlewał się na tło. Osobna warstwa przedłuża tło za sylwetkami, wykorzystując kolory z dalszej strony krawędzi. Zdjęcie pozostaje na goglach.
 
 ## Dokładniejsza rekonstrukcja na komputerze
 
@@ -17,9 +17,11 @@ Opcjonalne studio używa zainstalowanego przez użytkownika programu [Apple SHAR
 3. Podłącz Quest przez USB, zaakceptuj debugowanie i uruchom na komputerze `adb reverse tcp:8000 tcp:8000`. W goglach otwórz **http://localhost:8000**. Ten sam adres na komputerze uruchamia podgląd bez gogli.
 4. Zostaw zaznaczone **Przelicz zdjęcie na komputerze (SHARP)**, wybierz zdjęcie i poczekaj na komunikat **Scena 3DGS gotowa do zwiedzania**. Studio wysyła zdjęcie przez lokalne połączenie do komputera, odsyła gotową geometrię do przeglądarki i usuwa pliki tymczasowe. Postęp obliczeń widać w terminalu.
 
-Można też przygotować scenę osobno poleceniem `sharp predict -i zdjęcie.jpg -o scena`, skopiować wynikowy plik PLY na gogle i otworzyć go w publicznej wersji aplikacji. Import obsługuje binarny PLY little-endian z kalibracją kamery SHARP. Dla dużych scen importer scala bliskie splaty o podobnej głębokości do maksymalnie 220 tys. grup, uwzględniając ich kolor, przezroczystość i kowariancję. Renderowanie używa osobnej projekcji elips dla każdego oka.
+Można też przygotować scenę osobno poleceniem `sharp predict -i zdjęcie.jpg -o scena`, skopiować wynikowy plik PLY na gogle i otworzyć go w publicznej wersji aplikacji. Import obsługuje binarny PLY little-endian z kalibracją kamery SHARP. Dla dużych scen importer scala bliskie splaty o podobnej głębokości do maksymalnie 220 tys. grup, uwzględniając ich kolor, przezroczystość i kowariancję. Renderowanie używa osobnej projekcji elips dla każdego oka. W studiu i w demonstracji 3DGS aplikacja odzyskuje detale z oryginalnego zdjęcia na powierzchniach widocznych z pozycji aparatu. Im bardziej zmienia się kierunek patrzenia na powierzchnię, tym większy udział ma kolor przewidziany przez model. Import samodzielnego PLY zachowuje kolory zapisane w pliku.
 
 ## Sterowanie i zakres ruchu
+
+Suwak **Siła paralaksy** zmienia wrażenie skali przy wychylaniu i odstęp między widokami oczu od 70% do 140%. Przy 100% kamera zachowuje skalę sceny. Parametr można zmienić przed wejściem do VR bez ponownego przetwarzania zdjęcia.
 
 Na Quest lewy drążek przesuwa, prawy obraca o 30°, a A przywraca widok początkowy. Naturalne wychylenia i kroki działają przez śledzenie gogli. Na komputerze przeciągnij kadr, żeby obejrzeć scenę pod kątem, i użyj WASD do chodzenia. Najwierniejsze widoki powstają blisko pozycji aparatu. Obie metody szacują powierzchnie zasłonięte na zdjęciu. Za obiektem mogą pojawić się braki.
 

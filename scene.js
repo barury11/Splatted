@@ -62,20 +62,49 @@ export function makeScene({width,height,pixels},depth){
   const focal=Math.max(width,height)*.85,records=new Float32Array((depth.length+hidden.count)*STRIDE);
   let k=0;
   for(const [layer,z] of [depth,hidden.z].entries()){
-    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
-      const i=y*width+x,d=z[i];if(!d||pixels[4*i+3]<128)continue;
-      const l=z[x?i-1:i]||d,r=z[x+1<width?i+1:i]||d;
-      const t=z[y?i-width:i]||d,b=z[y+1<height?i+width:i]||d;
-      const limit=d*.045;
-      records[k++]=(x+.5-width/2)*d/focal;
-      records[k++]=(height/2-y-.5)*d/focal;records[k++]=-d;
-      records[k++]=clamp(derivative(l,d,r),-limit,limit);
-      records[k++]=clamp(derivative(t,d,b),-limit,limit);
-      records[k++]=.83;records[k++]=layer;
-      records[k++]=Math.max(Math.abs(r-l),Math.abs(t-b))>.06*d?1:0;
+    function emit(x,y,span,d,sx,sy,edge){
+      records[k++]=(x+span*.5-width/2)*d/focal;
+      records[k++]=(height/2-y-span*.5)*d/focal;records[k++]=-d;
+      records[k++]=sx;records[k++]=sy;records[k++]=.83*span;
+      records[k++]=layer;records[k++]=edge;
     }
+    function patch(x,y,span){
+      if(x>=width||y>=height)return;
+      const i=y*width+x;
+      if(span===1){
+        const d=z[i];if(!d||pixels[i*4+3]<128)return;
+        const l=z[x?i-1:i]||d,r=z[x+1<width?i+1:i]||d;
+        const t=z[y?i-width:i]||d,b=z[y+1<height?i+width:i]||d;
+        emit(x,y,1,d,clamp(derivative(l,d,r),-d*.045,d*.045),
+          clamp(derivative(t,d,b),-d*.045,d*.045),Math.max(Math.abs(r-l),Math.abs(t-b))>.06*d?1:0);
+        return;
+      }
+      if(x+span<=width&&y+span<=height){
+        const end=span-1,tl=z[i],tr=z[i+end],bl=z[i+end*width],br=z[i+end*(width+1)];
+        if(tl&&tr&&bl&&br){
+          // Inverse depth is affine across a planar surface in a pinhole camera.
+          const center=(1/tl+1/tr+1/bl+1/br)*.25;
+          const gx=(1/tr+1/br-1/tl-1/bl)/ (2*end),gy=(1/bl+1/br-1/tl-1/tr)/(2*end);
+          let ok=(Math.abs(gx)+Math.abs(gy))*span<center*.12;
+          // Check a margin because a Gaussian extends beyond its tile.
+          const margin=Math.ceil(span*.7);
+          for(let yy=Math.max(0,y-margin);ok&&yy<Math.min(height,y+span+margin);yy++){
+            for(let xx=Math.max(0,x-margin);xx<Math.min(width,x+span+margin);xx++){
+              const n=yy*width+xx,pred=center+gx*(xx-x-end*.5)+gy*(yy-y-end*.5);
+              if(!z[n]||pixels[4*n+3]<128||Math.abs(1/z[n]-pred)>.009){
+                ok=false;break;
+              }
+            }
+          }
+          if(ok){const d=1/center;emit(x,y,span,d,-gx*d*d,-gy*d*d,0);return}
+        }
+      }
+      const half=span/2;
+      patch(x,y,half);patch(x+half,y,half);patch(x,y+half,half);patch(x+half,y+half,half);
+    }
+    for(let y=0;y<height;y+=8)for(let x=0;x<width;x+=8)patch(x,y,8);
   }
-  return {data:records.subarray(0,k),hidden:hidden.color,width,height,focal};
+  return {data:records.slice(0,k),hidden:hidden.color,depth,width,height,focal};
 }
 
 // Joint bilateral resampling aligns depth to nearby colour boundaries.

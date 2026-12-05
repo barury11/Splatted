@@ -37,10 +37,10 @@ function raster(surface){
   return {width,height,pixels:surface.getContext('2d').getImageData(0,0,width,height).data};
 }
 function prepare(bitmap){
-  const photo=resized(bitmap,2048),source=raster(resized(photo,512,110000));
+  const photo=resized(bitmap,2048),source=raster(resized(photo,768,246000));
   return {...source,photo};
 }
-let focusDistance=3,focalRatio=.85,generation=0;
+let focusDistance=3,focalRatio=.85,generation=0,pendingDepth=null;
 function install(source,depth){
   renderer.setScene(makeScene(source,depth),source.photo);focalRatio=.85;
   focusDistance=depth[Math.floor(source.height/2)*source.width+Math.floor(source.width/2)];
@@ -53,12 +53,12 @@ async function fetchImage(path){
   return createImageBitmap(await response.blob());
 }
 async function demo(){
-  const id=++generation;stopWorker();
+  const id=++generation;pendingDepth=null;stopWorker();
   try{
     const [image,map]=await Promise.all([fetchImage('media/apollo.jpg'),fetchImage('media/apollo-depth.png')]);
     try{
       if(id!==generation)return;
-      const src=prepare(image),raw=raster(resized(map,512));
+      const src=prepare(image),raw=raster(resized(map,768));
       const values=new Uint8Array(raw.width*raw.height);
       for(let i=0;i<values.length;i++)values[i]=raw.pixels[i*4];
       install(src,alignDepth(src,values,raw.width,raw.height));reset();
@@ -67,7 +67,7 @@ async function demo(){
   }catch(e){if(id===generation)status.textContent='Błąd demonstracji. Możesz otworzyć własne zdjęcie. '+e.message}
 }
 async function volumeDemo(){
-  const id=++generation;stopWorker();
+  const id=++generation;pendingDepth=null;stopWorker();
   status.textContent='Wczytywanie rekonstrukcji Apollo 11…';
   try{
     const response=await fetch('media/apollo-3dgs.ply.gz');
@@ -75,10 +75,14 @@ async function volumeDemo(){
     const packed=await response.blob(),magic=new Uint8Array(await packed.slice(0,2).arrayBuffer());
     const ply=magic[0]===31&&magic[1]===139
       ?await new Response(packed.stream().pipeThrough(new DecompressionStream('gzip'))).blob():packed;
-    if(id===generation)openVolume(ply,id,'Apollo 11 · 3DGS');
+    if(id!==generation)return;
+    const image=await fetchImage('media/apollo.jpg').catch(()=>null);
+    try{
+      if(id===generation)openVolume(ply,id,'Apollo 11 · 3DGS',image?resized(image,2048):null);
+    }finally{image?.close()}
   }catch(e){if(id===generation)status.textContent='Nie udało się otworzyć demonstracji 3DGS. '+e.message}
 }
-function openVolume(file,id,title=file.name){
+function openVolume(file,id,title=file.name,reference=null){
   status.textContent='Odczytywanie geometrii 3DGS…';
   worker=new Worker(new URL('./ply-worker.js',import.meta.url),{type:'module'});
   function failed(reason){if(id===generation){stopWorker();status.textContent='Nie udało się otworzyć sceny. '+reason}}
@@ -87,7 +91,8 @@ function openVolume(file,id,title=file.name){
     if(id!==generation)return;
     if(data.error){failed(data.error);return}
     try{
-      renderer.setScene(data);focalRatio=data.focal/Math.max(data.width,data.height);
+      const matched=reference&&Math.abs((reference.width/reference.height)/(data.width/data.height)-1)<.01;
+      renderer.setScene(data,null,matched?reference:null);focalRatio=data.focal/Math.max(data.width,data.height);
       aspect=data.width/data.height;focusDistance=data.focus;reset();
       $('scene').textContent=title;$('count').textContent=renderer.count.toLocaleString('pl-PL')+' splatów';
       status.textContent='Scena 3DGS gotowa do zwiedzania.';stopWorker();
@@ -97,13 +102,13 @@ function openVolume(file,id,title=file.name){
 }
 async function load(file){
   if(!file)return;
-  const id=++generation;stopWorker();status.textContent='Odczytywanie zdjęcia…';
+  const id=++generation;pendingDepth=null;stopWorker();status.textContent='Odczytywanie zdjęcia…';
   let bitmap;
   try{
     if(/\.ply$/i.test(file.name)){openVolume(file,id);return}
     bitmap=await createImageBitmap(file);
     if(id!==generation)return;
-    const src=prepare(bitmap),input=raster(resized(src.photo,640));
+    const src=prepare(bitmap),input=raster(resized(src.photo,1152,1000000));
     install(src,previewDepth(src));reset();$('scene').textContent=file.name;
     status.textContent='Szybki podgląd gotowy. Uruchamianie modelu głębi…';
     if(!$('studioMode').hidden&&$('sharpMode').checked){
@@ -112,13 +117,14 @@ async function load(file){
         const response=await fetch('/api/reconstruct',{method:'POST',body:file});
         if(!response.ok)throw Error(await response.json());
         const ply=await response.blob();
-        if(id===generation)openVolume(new File([ply],file.name.replace(/\.[^.]+$/,'')+'.ply'),id);
+        if(id===generation)openVolume(ply,id,file.name,src.photo);
       }catch(e){if(id===generation)status.textContent='Szybki podgląd gotowy. '+e.message}
       return;
     }
+    let hasModelDepth=false;
     function failed(reason){
       if(id!==generation)return;
-      stopWorker();status.textContent='Dostępny szybki podgląd. Model głębi: '+reason;
+      stopWorker();status.textContent=(hasModelDepth?'Zachowano pierwszą mapę głębi. ':'Dostępny szybki podgląd. ')+reason;
     }
     try{
       worker=new Worker(new URL('./depth-worker.js',import.meta.url),{type:'module'});
@@ -128,8 +134,18 @@ async function load(file){
         if(id!==generation)return;
         if(data.error){failed(data.error);return}
         if(data.map){
-          if(data.map.length!==input.width*input.height){failed('nieprawidłowy rozmiar mapy.');return}
-          install(src,alignDepth(src,data.map,input.width,input.height));stopWorker();status.textContent='Scena gotowa. Głębię wyznaczył model AI.';
+          if(!Number.isInteger(data.width)||!Number.isInteger(data.height)||data.map.length!==data.width*data.height){
+            failed('Nieprawidłowy rozmiar mapy.');return;
+          }
+          const apply=()=>{
+            if(id!==generation)return;
+            install(src,alignDepth(src,data.map,data.width,data.height));
+            status.textContent=data.final?'Scena gotowa. Głębię wyznaczył model AI.':'Pierwsza mapa głębi gotowa do VR.';
+          };
+          hasModelDepth=true;
+          if(session){pendingDepth=apply;status.textContent='Mapa gotowa. Scena zaktualizuje się po wyjściu z VR.'}
+          else apply();
+          if(data.final)stopWorker();else armTimer();
         }else if(data.status){status.textContent=data.status;armTimer()}
       };
       armTimer();worker.postMessage(input,[input.pixels.buffer]);
@@ -164,9 +180,31 @@ async function support(){
   }catch(e){vr.disabled=true;$('xrHint').textContent=e.message}
 }
 function stick(value){return Math.abs(value||0)<.16?0:value}
+// Keep both eyes at the same scale. Recover resolution slowly after a spell
+// of missed frames to avoid oscillating during head movement.
+let dynamicViewport=false,viewportScale=.9,sampleFrames=0,lateFrames=0,stableWindows=0;
+function scaleViews(views,elapsed){
+  if(!dynamicViewport)return;
+  const hz=session.frameRate;
+  if(hz>0&&elapsed>0&&elapsed<250){
+    sampleFrames++;
+    if(elapsed>1450/hz)lateFrames++;
+    if(sampleFrames>=45){
+      if(lateFrames>=5){viewportScale=Math.max(.68,viewportScale-.08);stableWindows=0}
+      else if(lateFrames<=1){
+        if(++stableWindows>=3){viewportScale=Math.min(1,viewportScale+.04);stableWindows=0}
+      }else stableWindows=0;
+      sampleFrames=0;lateFrames=0;
+    }
+  }
+  let scale=viewportScale;
+  for(const eye of views)if(eye.recommendedViewportScale>0)scale=Math.min(scale,eye.recommendedViewportScale);
+  for(const eye of views)eye.requestViewportScale(scale);
+}
 function xrFrame(t,frame){
   session.requestAnimationFrame(xrFrame);
   const pose=frame.getViewerPose(space);if(!pose||!renderer.data)return;
+  scaleViews(pose.views,t-lastTime);
   const dt=Math.max(0,Math.min(.05,(t-lastTime)/1000));lastTime=t;
   const m=pose.transform.matrix,heading=Math.atan2(m[8],m[10]);
   let turn=0,forward=0,strafe=0,home=false;
@@ -199,11 +237,13 @@ async function enter(){
   let active;
   try{
     active=await navigator.xr.requestSession('immersive-vr');
-    active.addEventListener('end',()=>{session=null;layer=null;reset();support()},{once:true});
+    active.addEventListener('end',()=>{session=null;layer=null;reset();if(pendingDepth){pendingDepth();pendingDepth=null}support()},{once:true});
     await gl.makeXRCompatible();
     space=await active.requestReferenceSpace('local');
     space.addEventListener('reset',()=>{anchor=null});
-    layer=new XRWebGLLayer(active,gl,{antialias:false,depth:false,stencil:false,framebufferScaleFactor:.8});
+    dynamicViewport=typeof globalThis.XRView?.prototype.requestViewportScale==='function';
+    viewportScale=.9;sampleFrames=0;lateFrames=0;stableWindows=0;
+    layer=new XRWebGLLayer(active,gl,{antialias:false,depth:false,stencil:false,framebufferScaleFactor:dynamicViewport?1:.8});
     active.updateRenderState({baseLayer:layer,depthNear:.08,depthFar:2000});
     reset();keys.clear();session=active;active.requestAnimationFrame(xrFrame);
   }catch(e){if(active)await active.end().catch(()=>{});await support();$('xrHint').textContent='Nie udało się włączyć VR. '+e.message}
@@ -218,17 +258,23 @@ function start(){
   }
   $('pick').onclick=()=>$('file').click();$('file').onchange=e=>{load(e.target.files[0]);e.target.value=''};
   $('demo').onclick=demo;$('volumeDemo').onclick=volumeDemo;$('reset').onclick=reset;vr.onclick=enter;
+  $('parallax').oninput=e=>{
+    const value=Number(e.target.value);
+    renderer.parallax=value/100;
+    $('gain').value=value+'%';e.target.setAttribute('aria-valuetext',value+'%');dirty=true;
+  };
   canvas.onpointerdown=e=>{canvas.focus();canvas.setPointerCapture(e.pointerId)};
   canvas.onpointermove=e=>{
     if(!canvas.hasPointerCapture(e.pointerId))return;
     const offset=()=>[Math.sin(yaw)*Math.cos(pitch),-Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)];
     const before=offset();
-    yaw=clamp(yaw-e.movementX*.0018,-.52,.52);pitch=clamp(pitch-e.movementY*.0018,-.36,.36);
+    const sensitivity=.0018*renderer.parallax;
+    yaw=clamp(yaw-e.movementX*sensitivity,-.52,.52);pitch=clamp(pitch-e.movementY*sensitivity,-.36,.36);
     const after=offset();
-    for(let i=0;i<3;i++)pos[i]+=(after[i]-before[i])*focusDistance;
+    for(let i=0;i<3;i++)pos[i]+=(after[i]-before[i])*focusDistance/renderer.parallax;
     dirty=true;
   };
-  window.onkeydown=e=>{const k=e.key.toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){keys.add(k);e.preventDefault()}};
+  window.onkeydown=e=>{if(e.target===$('parallax'))return;const k=e.key.toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){keys.add(k);e.preventDefault()}};
   window.onkeyup=e=>keys.delete(e.key.toLowerCase());window.onblur=()=>keys.clear();
   canvas.ondragover=e=>e.preventDefault();canvas.ondrop=e=>{e.preventDefault();load(e.dataTransfer.files[0])};
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();status.textContent='Utracono połączenie z GPU. Odśwież stronę, aby ponownie otworzyć scenę.'});
