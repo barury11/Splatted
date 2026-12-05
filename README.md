@@ -4,6 +4,23 @@
 
 [Otwórz rekonstrukcję Apollo 11 w 3DGS](https://barury11.github.io/Splatted/#3dgs). Przyciski **Demo ze zdjęcia** i **Demo 3DGS** pokazują ten sam kadr przetworzony obiema metodami. Wariant 3DGS został wcześniej przeliczony modelem SHARP na komputerze. Na goglach pobiera się gotowa scena (około 6 MB).
 
+## Telefon, PC i Quest
+
+Telefon lub PC wysyła zdjęcie, studio przelicza je w Apple SHARP, a Quest automatycznie pobiera geometrię 3DGS i teksturę z fotografii. Jedna para linków wystarcza na kolejne zdjęcia w tej samej sesji. Możesz zamknąć kartę nadawcy, gdy pojawi się informacja o przetwarzaniu. Studio musi pozostać uruchomione. W trakcie sesji VR nowy kadr czeka do wyjścia z VR.
+
+**Z telefonu, z obliczeniami w chmurze GitHub**
+
+1. [Otwórz konfigurację Codespace dla Splatted](https://codespaces.new/barury11/Splatted?quickstart=1). Utwórz Codespace na gałęzi **main**, w maszynie z co najmniej 16 GB RAM. Uruchomienie wykorzystuje limit lub środki konta GitHub.
+2. Poczekaj na zakończenie instalacji środowiska. W terminalu Codespace wpisz `python studio.py --share`. Port 8000 pozostaw prywatny. Na telefonie i w przeglądarce gogli zaloguj się na konto GitHub właściciela Codespace.
+3. Otwórz wyświetlony link **Telefon / PC**, wybierz **Otwórz odbiornik na Meta Quest** i wskaż gogle na stronie Meta. Przycisk przekazuje Meta link odbiornika. Możesz również użyć **Skopiuj link do gogli** i otworzyć go samodzielnie w Meta Quest Browser. W karcie nadawcy wybierz zdjęcie. Pierwsze obliczenie pobiera około 2,8 GB wag. Gdy w goglach pojawi się komunikat o gotowej scenie 3DGS, wybierz **Wejdź do VR**.
+4. Po sesji zatrzymaj Codespace. Obrazy sesji są plikami tymczasowymi i nie są zapisywane w repozytorium.
+
+**Z własnym komputerem zamiast Codespace**
+
+W środowisku Pythona z zainstalowanym [Apple SHARP](https://github.com/apple/ml-sharp) zainstaluj też [cloudflared](https://developers.cloudflare.com/tunnel/downloads/) jako polecenie dostępne w terminalu. Uruchom `python studio.py --share` i użyj dwóch linków tak samo jak powyżej. Zdjęcie oraz wynik przechodzą przez tymczasowy tunel HTTPS Cloudflare, a obliczenia wykonuje komputer. Kabel USB jest zbędny. Jeśli masz swój tunel do lokalnego portu, możesz podać `python studio.py --share-url https://adres-twojego-studia`.
+
+Link nadawcy umożliwia wysyłanie, a link odbiornika odczyt zdjęcia i sceny. Traktuj je jak prywatne. Po restarcie studia powstaje nowa para linków. Ostatnia udana scena pozostaje dostępna aż do jej zastąpienia lub wyłączenia studia. [Zasady dostępu do prywatnych portów Codespaces](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace)
+
 ## Zdjęcie bezpośrednio na goglach
 
 Model Depth Anything V2 Small przewiduje mapę głębi w przeglądarce. Pierwsze uruchomienie pobiera model przez internet. Po analizie pełnego kadru można już wejść do VR. Przy większych zdjęciach model dodatkowo analizuje cztery nakładające się zbliżenia i wyrównuje ich głębię do całej sceny. Jeśli kończy to podczas sesji VR, aplikacja stosuje nową geometrię po wyjściu z sesji. Aparat rejestruje szczegóły koloru w wyższej rozdzielczości niż geometria, dlatego renderer przenosi zdjęcie o dłuższym boku do 2048 px na pochylone splaty Gaussa. Płaskie powierzchnie zajmują większe splaty, a kontury mniejsze. Przy krawędzi głębokość ogranicza zasięg splatu, żeby kolor pierwszego planu nie rozlewał się na tło. Osobna warstwa przedłuża tło za sylwetkami, wykorzystując kolory z dalszej strony krawędzi. Zdjęcie pozostaje na goglach.

@@ -3,3 +3,6 @@
 .demos{display:flex;flex-wrap:wrap;gap:6px 20px}
 
 .parallax{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:17px 0;font-size:14px}.parallax output{font-variant-numeric:tabular-nums;color:#c3f685}.parallax input{grid-column:1/-1;width:100%;margin:0;accent-color:#c3f685}
+.sender{display:block;max-width:620px}.sender section{padding-top:4vh}.sender h1{font-size:clamp(38px,7vw,68px)}.sender input[readonly]{width:100%;margin-top:8px}#roomStatus{color:#c3f685}
+
+.pairHelp{display:inline-block;margin:8px 0;color:#c3f685;font-size:14px}

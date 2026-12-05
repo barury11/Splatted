@@ -1,0 +1,8 @@
+{
+  "name": "Splatted · studio SHARP",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+  "hostRequirements": {"cpus": 4, "memory": "16gb", "storage": "32gb"},
+  "forwardPorts": [8000],
+  "portsAttributes": {"8000": {"label": "Splatted", "onAutoForward": "silent"}},
+  "postCreateCommand": "bash .devcontainer/install-sharp.sh"
+}

@@ -82,21 +82,23 @@ async function volumeDemo(){
     }finally{image?.close()}
   }catch(e){if(id===generation)status.textContent='Nie udało się otworzyć demonstracji 3DGS. '+e.message}
 }
-function openVolume(file,id,title=file.name,reference=null){
+function openVolume(file,id,title=file.name,reference=null,delivery=null){
   status.textContent='Odczytywanie geometrii 3DGS…';
   worker=new Worker(new URL('./ply-worker.js',import.meta.url),{type:'module'});
-  function failed(reason){if(id===generation){stopWorker();status.textContent='Nie udało się otworzyć sceny. '+reason}}
+  function failed(reason){if(id===generation){stopWorker();status.textContent='Nie udało się otworzyć sceny. '+reason;delivery?.(false)}}
   worker.onerror=e=>failed(e.message);
   worker.onmessage=({data})=>{
     if(id!==generation)return;
     if(data.error){failed(data.error);return}
-    try{
+    const display=()=>{try{
       const matched=reference&&Math.abs((reference.width/reference.height)/(data.width/data.height)-1)<.01;
       renderer.setScene(data,null,matched?reference:null);focalRatio=data.focal/Math.max(data.width,data.height);
       aspect=data.width/data.height;focusDistance=data.focus;reset();
       $('scene').textContent=title;$('count').textContent=renderer.count.toLocaleString('pl-PL')+' splatów';
-      status.textContent='Scena 3DGS gotowa do zwiedzania.';stopWorker();
-    }catch(e){failed(e.message)}
+      status.textContent='Scena 3DGS gotowa do zwiedzania.';stopWorker();if(delivery){delivery(true);support()}
+    }catch(e){failed(e.message)}};
+    if(delivery&&session){pendingDepth=display;stopWorker()}
+    else display();
   };
   worker.postMessage(file);
 }
@@ -176,7 +178,8 @@ function desktop(t){
 async function support(){
   try{
     const ok=!!navigator.xr&&await navigator.xr.isSessionSupported('immersive-vr');
-    vr.disabled=!ok;$('xrHint').textContent=ok?'':'Tryb VR otworzysz w przeglądarce gogli przez HTTPS.';
+    const waiting=!$('roomStatus').hidden&&!renderer?.data;
+    vr.disabled=!ok||waiting;$('xrHint').textContent=ok?(waiting?'Tryb VR będzie dostępny po odebraniu sceny.':''):'Tryb VR otworzysz w przeglądarce gogli przez HTTPS.';
   }catch(e){vr.disabled=true;$('xrHint').textContent=e.message}
 }
 function stick(value){return Math.abs(value||0)<.16?0:value}
@@ -248,10 +251,49 @@ async function enter(){
     reset();keys.clear();session=active;active.requestAnimationFrame(xrFrame);
   }catch(e){if(active)await active.end().catch(()=>{});await support();$('xrHint').textContent='Nie udało się włączyć VR. '+e.message}
 }
+function receiveScenes(token){
+  const headers={'X-Splatted-Key':'Bearer '+token},label=$('roomStatus');
+  label.hidden=false;
+  let received=null;
+  async function get(path){
+    const r=await fetch('/api/room'+path,{headers,cache:'no-store'});
+    if(!r.ok)throw Error(r.status===403?'Link odbiornika wygasł. Otwórz nowy link ze studia.':'Połączenie przerwane. Ponawiam odbiór…');
+    return r;
+  }
+  async function poll(){
+    try{
+      const state=await (await get('')).json();
+      label.textContent=({idle:'Połączono. Czekam na zdjęcie.',processing:'Studio przelicza nowe zdjęcie…',ready:'Połączono ze studiem.',error:state.error}[state.state]);
+      if(state.scene&&state.scene!==received){
+        if(session){label.textContent='Nowa scena gotowa. Wyjdź z VR, aby ją odebrać.';return}
+        const before=generation;
+        label.textContent='Pobieranie sceny i detali zdjęcia…';
+        const [volume,photo]=await Promise.all(['volume','photo'].map(async name=>(await get('/'+state.scene+'/'+name)).blob()));
+        const bitmap=await createImageBitmap(photo);
+        try{
+          if(generation!==before||session)return;
+          const ref=resized(bitmap,2048),id=++generation;
+          pendingDepth=null;stopWorker();received=state.scene;
+          openVolume(volume,id,'Zdjęcie ze studia · 3DGS',ref,ok=>{if(!ok)received=null});
+        }finally{bitmap.close()}
+      }
+    }catch(e){label.textContent=e.message}
+    finally{setTimeout(poll,3000)}
+  }
+  poll();
+}
 function start(){
   if(!gl)throw Error('Urządzenie wymaga obsługi WebGL 2.');
   renderer=new Renderer(gl);
-  if(location.hash==='#3dgs')volumeDemo();else demo();
+  const pairing=new URLSearchParams(location.hash.slice(1)).get('receive');
+  if(pairing){
+    sessionStorage.setItem('splatted.receiver',pairing);history.replaceState(null,'',location.pathname);
+  }
+  const receiver=sessionStorage.getItem('splatted.receiver');
+  if(receiver){
+    $('scene').textContent='Odbiornik Quest';status.textContent='Czekam na scenę ze studia.';
+    receiveScenes(receiver);
+  }else if(location.hash==='#3dgs')volumeDemo();else demo();
   support();
   if(['localhost','127.0.0.1'].includes(location.hostname)){
     fetch('/api/studio').then(r=>r.ok?r.json():null).then(info=>{if(info?.sharp)$('studioMode').hidden=false}).catch(()=>{});
