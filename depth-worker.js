@@ -9,8 +9,8 @@ self.onmessage=async({data:{width,height,pixels}})=>{
       }
     });
     self.postMessage({status:'Model analizuje głębię zdjęcia…'});
-    const {depth}=await estimate(new RawImage(pixels,width,height,4));
-    const map=await depth.grayscale().resize(width,height);
-    self.postMessage({map:map.data},[map.data.buffer]);
+    const {predicted_depth}=await estimate(new RawImage(pixels,width,height,4));
+    const map=Float32Array.from(predicted_depth.data);
+    self.postMessage({map,width,height},[map.buffer]);
   }catch(e){self.postMessage({error:e.message||String(e)})}
 };

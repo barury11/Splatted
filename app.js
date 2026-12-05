@@ -1,4 +1,4 @@
-import {bay,previewDepth,metricDepth,makeScene,clamp} from './scene.js';
+import {alignDepth,previewDepth,makeScene,clamp} from './scene.js';
 import {Renderer} from './renderer.js';
 const $=id=>document.getElementById(id);
 const canvas=$('screen'),status=$('status'),vr=$('vr');
@@ -14,8 +14,8 @@ function multiply(a,b){
   return out;
 }
 function perspective(aspect,frameAspect){
-  const f=Math.min(1.7*Math.max(1,frameAspect),1.7*Math.max(1,1/frameAspect)*aspect)*.93;
-  return new Float32Array([f/aspect,0,0,0,0,f,0,0,0,0,-1.002,-1,0,0,-.10,0]);
+  const f=Math.min(2*focalRatio*Math.max(1,frameAspect),2*focalRatio*Math.max(1,1/frameAspect)*aspect)*.93;
+  return new Float32Array([f/aspect,0,0,0,0,f,0,0,0,0,-1.00005,-1,0,0,-.10,0]);
 }
 const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false});
 let renderer,worker,watchdog,session,space,layer,aspect=1,dirty=true,lastTime=0;
@@ -25,30 +25,85 @@ function reset(){
   pos=[0,0,0];yaw=0;pitch=0;anchor=null;snap=false;resetHeld=false;dirty=true;
 }
 function stopWorker(){clearTimeout(watchdog);worker?.terminate();worker=null}
+function resized(image,longSide,budget=Infinity){
+  const scale=Math.min(1,longSide/Math.max(image.width,image.height),Math.sqrt(budget/(image.width*image.height)));
+  const canvas=document.createElement('canvas');
+  canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+  const ctx=canvas.getContext('2d');ctx.imageSmoothingQuality='high';ctx.drawImage(image,0,0,canvas.width,canvas.height);
+  return canvas;
+}
+function raster(surface){
+  const {width,height}=surface;
+  return {width,height,pixels:surface.getContext('2d').getImageData(0,0,width,height).data};
+}
+function prepare(bitmap){
+  const photo=resized(bitmap,2048),source=raster(resized(photo,512,110000));
+  return {...source,photo};
+}
+let focusDistance=3,focalRatio=.85,generation=0;
 function install(source,depth){
-  renderer.setScene(makeScene(source,depth));aspect=source.width/source.height;dirty=true;
+  renderer.setScene(makeScene(source,depth),source.photo);focalRatio=.85;
+  focusDistance=depth[Math.floor(source.height/2)*source.width+Math.floor(source.width/2)];
+  aspect=source.width/source.height;dirty=true;
   $('count').textContent=renderer.count.toLocaleString('pl-PL')+' splatów';
 }
-function demo(){
-  generation++;stopWorker();const src=bay();install(src,src.depth);reset();
-  $('scene').textContent='Zatoka · demo';status.textContent='Demonstracja gotowa do zwiedzania.';
+async function fetchImage(path){
+  const response=await fetch(path);
+  if(!response.ok)throw Error('HTTP '+response.status);
+  return createImageBitmap(await response.blob());
 }
-let generation=0;
+async function demo(){
+  const id=++generation;stopWorker();
+  try{
+    const [image,map]=await Promise.all([fetchImage('media/apollo.jpg'),fetchImage('media/apollo-depth.png')]);
+    try{
+      if(id!==generation)return;
+      const src=prepare(image),raw=raster(resized(map,512));
+      const values=new Uint8Array(raw.width*raw.height);
+      for(let i=0;i<values.length;i++)values[i]=raw.pixels[i*4];
+      install(src,alignDepth(src,values,raw.width,raw.height));reset();
+      $('scene').textContent='Apollo 11 · NASA';status.textContent='Demonstracja gotowa. Przeciągnij kadr, żeby wychylić kamerę.';
+    }finally{image.close();map.close()}
+  }catch(e){if(id===generation)status.textContent='Błąd demonstracji. Możesz otworzyć własne zdjęcie. '+e.message}
+}
+function openVolume(file,id){
+  status.textContent='Odczytywanie geometrii 3DGS…';
+  worker=new Worker(new URL('./ply-worker.js',import.meta.url),{type:'module'});
+  function failed(reason){if(id===generation){stopWorker();status.textContent='Nie udało się otworzyć sceny. '+reason}}
+  worker.onerror=e=>failed(e.message);
+  worker.onmessage=({data})=>{
+    if(id!==generation)return;
+    if(data.error){failed(data.error);return}
+    try{
+      renderer.setScene(data);focalRatio=data.focal/Math.max(data.width,data.height);
+      aspect=data.width/data.height;focusDistance=data.focus;reset();
+      $('scene').textContent=file.name;$('count').textContent=renderer.count.toLocaleString('pl-PL')+' splatów';
+      status.textContent='Scena 3DGS gotowa do zwiedzania.';stopWorker();
+    }catch(e){failed(e.message)}
+  };
+  worker.postMessage(file);
+}
 async function load(file){
   if(!file)return;
   const id=++generation;stopWorker();status.textContent='Odczytywanie zdjęcia…';
   let bitmap;
   try{
+    if(/\.ply$/i.test(file.name)){openVolume(file,id);return}
     bitmap=await createImageBitmap(file);
     if(id!==generation)return;
-    const scale=Math.min(1,360/Math.max(bitmap.width,bitmap.height));
-    const surface=document.createElement('canvas');
-    const width=surface.width=Math.max(1,Math.round(bitmap.width*scale));
-    const height=surface.height=Math.max(1,Math.round(bitmap.height*scale));
-    const ctx=surface.getContext('2d');ctx.drawImage(bitmap,0,0,width,height);
-    const pixels=ctx.getImageData(0,0,width,height).data,src={width,height,pixels};
+    const src=prepare(bitmap),input=raster(resized(src.photo,640));
     install(src,previewDepth(src));reset();$('scene').textContent=file.name;
     status.textContent='Szybki podgląd gotowy. Uruchamianie modelu głębi…';
+    if(!$('studioMode').hidden&&$('sharpMode').checked){
+      status.textContent='Komputer przelicza zdjęcie w SHARP. Pierwsze uruchomienie pobiera wagi modelu.';
+      try{
+        const response=await fetch('/api/reconstruct',{method:'POST',body:file});
+        if(!response.ok)throw Error(await response.json());
+        const ply=await response.blob();
+        if(id===generation)openVolume(new File([ply],file.name.replace(/\.[^.]+$/,'')+'.ply'),id);
+      }catch(e){if(id===generation)status.textContent='Szybki podgląd gotowy. '+e.message}
+      return;
+    }
     function failed(reason){
       if(id!==generation)return;
       stopWorker();status.textContent='Dostępny szybki podgląd. Model głębi: '+reason;
@@ -61,11 +116,11 @@ async function load(file){
         if(id!==generation)return;
         if(data.error){failed(data.error);return}
         if(data.map){
-          if(data.map.length!==width*height){failed('nieprawidłowy rozmiar mapy.');return}
-          install(src,metricDepth(data.map));stopWorker();status.textContent='Scena gotowa. Głębię wyznaczył model AI.';
+          if(data.map.length!==input.width*input.height){failed('nieprawidłowy rozmiar mapy.');return}
+          install(src,alignDepth(src,data.map,input.width,input.height));stopWorker();status.textContent='Scena gotowa. Głębię wyznaczył model AI.';
         }else if(data.status){status.textContent=data.status;armTimer()}
       };
-      armTimer();worker.postMessage(src);
+      armTimer();worker.postMessage(input,[input.pixels.buffer]);
     }catch(e){failed(e.message)}
   }catch(e){if(id===generation)status.textContent='Nie udało się otworzyć zdjęcia. Wybierz plik JPG, PNG lub WebP. '+e.message}
   finally{bitmap?.close()}
@@ -77,7 +132,7 @@ function move(x,z,heading,dt){
   pos[0]=clamp(pos[0]+(c*x+s*z)*v,-9,9);pos[2]=clamp(pos[2]+(-s*x+c*z)*v,-12,6);dirty=true;
 }
 function desktop(t){
-  requestAnimationFrame(desktop);if(session)return;
+  requestAnimationFrame(desktop);if(session||!renderer.data)return;
   const dt=Math.min(.05,(t-lastTime)/1000);lastTime=t;
   move(+(keys.has('d')||keys.has('arrowright'))-+(keys.has('a')||keys.has('arrowleft')),
     +(keys.has('s')||keys.has('arrowdown'))-+(keys.has('w')||keys.has('arrowup')),yaw,dt);
@@ -85,7 +140,7 @@ function desktop(t){
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;dirty=true}
   if(!dirty)return;dirty=false;
   const c=Math.cos(pitch),s=Math.sin(pitch),tilt=new Float32Array([1,0,0,0,0,c,-s,0,0,s,c,0,0,0,0,1]);
-  const view=multiply(tilt,multiply(yawMatrix(-yaw),yawMatrix(0,-pos[0],0,-pos[2])));
+  const view=multiply(tilt,multiply(yawMatrix(-yaw),yawMatrix(0,-pos[0],-pos[1],-pos[2])));
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.clear(gl.COLOR_BUFFER_BIT);renderer.sort(view);
   renderer.draw(view,perspective(w/h,aspect),0,0,w,h);
 }
@@ -99,7 +154,7 @@ async function support(){
 function stick(value){return Math.abs(value||0)<.16?0:value}
 function xrFrame(t,frame){
   session.requestAnimationFrame(xrFrame);
-  const pose=frame.getViewerPose(space);if(!pose)return;
+  const pose=frame.getViewerPose(space);if(!pose||!renderer.data)return;
   const dt=Math.max(0,Math.min(.05,(t-lastTime)/1000));lastTime=t;
   const m=pose.transform.matrix,heading=Math.atan2(m[8],m[10]);
   let turn=0,forward=0,strafe=0,home=false;
@@ -137,17 +192,28 @@ async function enter(){
     space=await active.requestReferenceSpace('local');
     space.addEventListener('reset',()=>{anchor=null});
     layer=new XRWebGLLayer(active,gl,{antialias:false,depth:false,stencil:false,framebufferScaleFactor:.8});
-    active.updateRenderState({baseLayer:layer,depthNear:.08,depthFar:40});
+    active.updateRenderState({baseLayer:layer,depthNear:.08,depthFar:2000});
     reset();keys.clear();session=active;active.requestAnimationFrame(xrFrame);
   }catch(e){if(active)await active.end().catch(()=>{});await support();$('xrHint').textContent='Nie udało się włączyć VR. '+e.message}
 }
 function start(){
   if(!gl)throw Error('Urządzenie wymaga obsługi WebGL 2.');
   renderer=new Renderer(gl);demo();support();
+  if(['localhost','127.0.0.1'].includes(location.hostname)){
+    fetch('/api/studio').then(r=>r.ok?r.json():null).then(info=>{if(info?.sharp)$('studioMode').hidden=false}).catch(()=>{});
+  }
   $('pick').onclick=()=>$('file').click();$('file').onchange=e=>{load(e.target.files[0]);e.target.value=''};
   $('demo').onclick=demo;$('reset').onclick=reset;vr.onclick=enter;
   canvas.onpointerdown=e=>{canvas.focus();canvas.setPointerCapture(e.pointerId)};
-  canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId)){yaw-=e.movementX*.004;pitch=clamp(pitch-e.movementY*.004,-1.4,1.4);dirty=true}};
+  canvas.onpointermove=e=>{
+    if(!canvas.hasPointerCapture(e.pointerId))return;
+    const offset=()=>[Math.sin(yaw)*Math.cos(pitch),-Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)];
+    const before=offset();
+    yaw=clamp(yaw-e.movementX*.0018,-.52,.52);pitch=clamp(pitch-e.movementY*.0018,-.36,.36);
+    const after=offset();
+    for(let i=0;i<3;i++)pos[i]+=(after[i]-before[i])*focusDistance;
+    dirty=true;
+  };
   window.onkeydown=e=>{const k=e.key.toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){keys.add(k);e.preventDefault()}};
   window.onkeyup=e=>keys.delete(e.key.toLowerCase());window.onblur=()=>keys.clear();
   canvas.ondragover=e=>e.preventDefault();canvas.ondrop=e=>{e.preventDefault();load(e.dataTransfer.files[0])};

@@ -1,21 +1,26 @@
 # Splatted
 
-Zdjęcie → przestrzenne splaty Gaussa → spacer na Meta Quest 2. Aplikacja WebXR działa w Meta Quest Browser. Całe przetwarzanie zdjęcia odbywa się na urządzeniu.
+[Otwórz Splatted na Quest 2](https://barury11.github.io/Splatted/). Wybierz **Otwórz zdjęcie lub PLY**, poczekaj na gotową scenę i wybierz **Wejdź do VR**. Demo Apollo 11 zawiera wcześniej obliczoną mapę głębi i uruchamia się bez pobierania modelu. [Fotografia NASA AS11-40-5903](https://images.nasa.gov/details/as11-40-5903).
 
-## Uruchomienie
+## Zdjęcie bezpośrednio na goglach
 
-[Otwórz aplikację przez HTTPS](https://barury11.github.io/Splatted/) w przeglądarce gogli. Wybierz **Otwórz zdjęcie**, poczekaj na mapę głębi i naciśnij **Wejdź do VR**. Zapisz zdjęcie wcześniej w folderze Download gogli. Możesz również wejść do gotowej sceny demonstracyjnej. Najlepszy efekt dają szerokie kadry z wyraźnym pierwszym planem i tłem.
+Model Depth Anything V2 Small przewiduje mapę głębi w przeglądarce. Pierwsze uruchomienie pobiera model przez internet. Aparat rejestruje szczegóły koloru w wyższej rozdzielczości niż geometria, dlatego renderer przenosi zdjęcie o dłuższym boku do 2048 px na pochylone splaty Gaussa. Kierunki powierzchni wynikają z sąsiednich głębokości. Osobna warstwa przedłuża tło za sylwetkami, wykorzystując kolory z dalszej strony krawędzi. Zdjęcie pozostaje na goglach.
 
-Lewy drążek porusza w kierunku spojrzenia, prawy obraca o 30°. Przechylenie głowy i kroki w granicach obszaru gry działają przez śledzenie pozycji gogli. Przycisk A przywraca punkt startowy. Na komputerze przeciągnij podgląd i użyj WASD lub strzałek. Przycisk „Widok początkowy” resetuje kamerę.
+## Dokładniejsza rekonstrukcja na komputerze
 
-## Hosting i test lokalny
+Opcjonalne studio używa zainstalowanego przez użytkownika programu [Apple SHARP](https://github.com/apple/ml-sharp), który przewiduje parametry przestrzennych Gaussów. Wagi mają [odrębną licencję badawczą Apple](https://github.com/apple/ml-sharp/blob/main/LICENSE_MODEL). Model przy pierwszym uruchomieniu pobiera około 2,8 GB. Obliczenia działają też na CPU i mogą potrwać kilka minut.
 
-Repozytorium jest gotową stroną statyczną. Wersję dla gogli publikuje GitHub Pages z gałęzi `gh-pages`. Po przetestowaniu zmian na `main` zsynchronizuj z nią `gh-pages` metodą fast-forward. Do testu na komputerze uruchom w katalogu projektu `python -m http.server 8000 --bind 127.0.0.1` i otwórz http://localhost:8000. Na Quest przez USB z włączonym debugowaniem uruchom dodatkowo `adb reverse tcp:8000 tcp:8000` i otwórz http://localhost:8000 w goglach. Zwykły HTTP po adresie LAN nie udostępnia sesji WebXR.
+1. Zainstaluj SHARP zgodnie z instrukcją projektu, aktywuj jego środowisko i sprawdź polecenie `sharp --help`.
+2. W tym samym terminalu uruchom w katalogu Splatted `python studio.py`. Jeśli masz już plik wag, możesz podać `python studio.py --checkpoint ścieżka/do/modelu.pt`.
+3. Podłącz Quest przez USB, zaakceptuj debugowanie i uruchom na komputerze `adb reverse tcp:8000 tcp:8000`. W goglach otwórz **http://localhost:8000**. Ten sam adres na komputerze uruchamia podgląd bez gogli.
+4. Zostaw zaznaczone **Przelicz zdjęcie na komputerze (SHARP)**, wybierz zdjęcie i poczekaj na komunikat **Scena 3DGS gotowa do zwiedzania**. Studio wysyła zdjęcie przez lokalne połączenie do komputera, odsyła gotową geometrię do przeglądarki i usuwa pliki tymczasowe. Postęp obliczeń widać w terminalu.
 
-## Jak powstaje scena
+Można też przygotować scenę osobno poleceniem `sharp predict -i zdjęcie.jpg -o scena`, skopiować wynikowy plik PLY na gogle i otworzyć go w publicznej wersji aplikacji. Import obsługuje binarny PLY little-endian z kalibracją kamery SHARP. Dla dużych scen importer scala bliskie splaty o podobnej głębokości do maksymalnie 220 tys. grup, uwzględniając ich kolor, przezroczystość i kowariancję. Renderowanie używa osobnej projekcji elips dla każdego oka.
 
-Podgląd szacuje głębię z położenia pikseli i koloru. Osobny worker pobiera Transformers.js oraz kwantyzowany Depth Anything V2 Small (około 27 MB samych wag), po czym zastępuje przybliżenie głębią względną oszacowaną ze zdjęcia. Model wymaga internetu przy pierwszym użyciu. Jeśli pobranie lub inferencja zawiedzie, aplikacja pokaże przyczynę i zachowa podgląd. Skala w metrach jest umowna.
+## Sterowanie i zakres ruchu
 
-Każda próbka RGB i głębi trafia do przestrzeni 3D przez odwrotną projekcję perspektywiczną. Renderer WebGL2 rzutuje kowariancję każdego splatu na elipsę osobno dla każdego oka i składa półprzezroczyste próbki w kolejności od najdalszej. W pobliżu krawędzi głębi aplikacja przedłuża kolor dalszej powierzchni, aby zmniejszyć szczeliny podczas wychylania. Jedno ujęcie rejestruje widoczne powierzchnie. Przy dużych obrotach lub spacerze za obiekt mogą być widoczne ubytki i rozciągnięcia. Demonstracja ma analitycznie wyznaczoną głębię.
+Na Quest lewy drążek przesuwa, prawy obraca o 30°, a A przywraca widok początkowy. Naturalne wychylenia i kroki działają przez śledzenie gogli. Na komputerze przeciągnij kadr, żeby obejrzeć scenę pod kątem, i użyj WASD do chodzenia. Najwierniejsze widoki powstają blisko pozycji aparatu. Obie metody szacują powierzchnie zasłonięte na zdjęciu. Za obiektem mogą pojawić się braki.
 
-Model i implementacja inferencji: [Depth Anything V2 Small ONNX](https://huggingface.co/onnx-community/depth-anything-v2-small), [Transformers.js](https://github.com/huggingface/transformers.js).
+## Hosting
+
+Statyczną aplikację publikuje GitHub Pages z gałęzi `gh-pages`. Zwykły podgląd lokalny uruchomisz przez `python -m http.server 8000 --bind 127.0.0.1`. WebXR wymaga HTTPS lub localhost. [Model głębi](https://huggingface.co/onnx-community/depth-anything-v2-small) · [Transformers.js](https://github.com/huggingface/transformers.js).

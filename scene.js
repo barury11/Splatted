@@ -1,38 +1,5 @@
-// One record per Gaussian: world-space centre, standard deviations, sRGB.
-export const STRIDE = 9;
-export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-const mix = (a,b,t) => a.map((v,i)=>v+(b[i]-v)*t);
-
-export function bay() {
-  const width=360, height=240, pixels=new Uint8ClampedArray(width*height*4), depth=new Float32Array(width*height);
-  const peaks=(x,f)=>Math.sin(x*f)*.047+Math.sin(x*f*2.7+.3)*.024+Math.cos(x*f*6.2)*.009;
-  const trees=Array.from({length:115},(_,i)=>{
-    const x=(i+.5*Math.sin(i*12.23))/114;
-    return {x,base:.78+.08*Math.sin(7*x)-.18*x,h:.04+.12*(.5+.5*Math.cos(i*15.3))};
-  });
-  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
-    const u=x/width,v=y/height,k=y*width+x;
-    let c=mix([68,96,116],[255,182,132],Math.min(1,v*1.8)),d=11;
-    if(Math.hypot((u-.68)*1.5,v-.35)<.085)c=[255,225,164];
-    if(v>.44+peaks(u,10)){c=[156,124,145];d=8.5}
-    if(v>.52+peaks(u+.31,9)){c=[105,102,128];d=7}
-    if(v>.59+peaks(u+.7,13)){c=[67,87,98];d=5.8}
-    if(v>.655){const t=(v-.655)/.345;d=5.3/(1+2*t);c=mix([209,158,138],[53,94,100],t);
-      const glint=Math.max(0,1-Math.abs(u-.68)/(.05+t*.3))*(.5+.5*Math.sin(y*2+Math.sin(x*.31)))*.65;c=mix(c,[254,211,149],glint)}
-    const coast=.78+.08*Math.sin(7*u)-.18*u;
-    if(v>coast&&u<.57-.14*(v-.7)){c=[42,62,61];d=3.0-.65*(v-coast)}
-    for(let i=Math.max(0,Math.floor(u*114)-4);i<=Math.min(114,Math.ceil(u*114)+4);i++){
-      const t=trees[i];if(t.x>.54)continue;
-      const level=(t.base-v)/t.h;
-      if(level>0&&level<1&&Math.abs(u-t.x)<(1-level)*t.h*.19*(.72+.28*Math.cos(level*21))){c=[36+i%8,55+i%9,55+i%6];d=2.8+.28*t.x;break}
-    }
-    const grain=1.6*Math.sin(x*52.7+y*13.4);
-    for(let j=0;j<3;j++)pixels[4*k+j]=c[j]+grain;
-    pixels[4*k+3]=255;depth[k]=d;
-  }
-  return {width,height,pixels,depth};
-}
-
+export const STRIDE=8;
+export const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
 export function previewDepth({width,height,pixels}){
   const depths=new Float32Array(width*height);
   for(let i=0;i<depths.length;i++){
@@ -44,28 +11,91 @@ export function previewDepth({width,height,pixels}){
 }
 
 export function metricDepth(map){
-  const sorted=Uint8Array.from(map).sort();
+  const sorted=Float32Array.from(map).sort();
   const low=sorted[Math.floor(sorted.length*.02)],high=sorted[Math.floor(sorted.length*.98)];
-  return Float32Array.from(map,v=>1/(.13+.48*clamp((v-low)/Math.max(1,high-low),0,1)));
+  return Float32Array.from(map,v=>1/(.13+.48*clamp((v-low)/Math.max(.000001,high-low),0,1)));
 }
 
-export function makeScene({width,height,pixels},depth){
-  const f=Math.max(width,height)*.85, data=[];
-  function append(x,y,z,index,scale){
-    const k=4*index, s=z/f*scale;
-    data.push((x+.5-width/2)*z/f,(height/2-y-.5)*z/f,-z,s,s,.55*s,pixels[k]/255,pixels[k+1]/255,pixels[k+2]/255);
-  }
+// Extrapolate the far surface behind a silhouette. Keep propagation bounded so
+// a distant window cannot replace an entire room. Carry a source coordinate,
+// then sample farther into the visible background for texture behind the edge.
+export function hiddenLayer(width,height,pixels,depth){
+  const n=width*height,origin=new Int32Array(n).fill(-1),distance=new Uint8Array(n);
+  const queue=new Int32Array(n),color=new Uint8Array(n*4),z=new Float32Array(n);
+  const offsets=[[-3,0],[3,0],[0,-3],[0,3]];
+  let head=0,tail=0;
   for(let y=0;y<height;y++)for(let x=0;x<width;x++){
-    const i=y*width+x,z=depth[i];
+    const i=y*width+x;
     if(pixels[4*i+3]<128)continue;
-    append(x,y,z,i,.76);
-    // Seed a narrow strip of background behind a closer silhouette.
-    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+    let far=depth[i]*1.12;
+    for(const [dx,dy] of offsets){
       const nx=x+dx,ny=y+dy;if(nx<0||nx>=width||ny<0||ny>=height)continue;
-      if(z>depth[ny*width+nx]*1.18){
-        for(let k=1;k<=5;k+=2)append(x+dx*k,y+dy*k,z*1.002,i,1.08);
-      }
+      const j=ny*width+nx;
+      if(pixels[4*j+3]>=128&&depth[j]>far){origin[i]=j;far=depth[j]}
+    }
+    if(origin[i]>=0)queue[tail++]=i;
+  }
+  const reach=clamp(Math.round(Math.min(width,height)*.105),5,40);
+  while(head<tail){
+    const i=queue[head++],o=origin[i],x=i%width,y=Math.floor(i/width),ox=o%width,oy=Math.floor(o/width);
+    const tx=clamp(2*ox-x,0,width-1),ty=clamp(2*oy-y,0,height-1),t=ty*width+tx;
+    const source=pixels[4*t+3]>=128&&Math.abs(depth[t]-depth[o])<.13*depth[o]?t:o;
+    color.set(pixels.subarray(4*source,4*source+4),4*i);z[i]=depth[o]*1.004;
+    if(distance[i]>=reach)continue;
+    for(const j of [x>0?i-1:-1,x+1<width?i+1:-1,i-width,i+width]){
+      if(j<0||j>=n||origin[j]>=0||pixels[4*j+3]<128||depth[j]*1.08>=depth[o])continue;
+      origin[j]=o;distance[j]=distance[i]+1;queue[tail++]=j;
     }
   }
-  return new Float32Array(data);
+  return {z,color,count:tail};
+}
+
+function derivative(before,here,after){
+  const left=here-before,right=after-here;
+  // A one-sided derivative avoids tilting a foreground splat across a depth step.
+  if(Math.abs(left)>2*Math.abs(right))return right;
+  if(Math.abs(right)>2*Math.abs(left))return left;
+  return (left+right)*.5;
+}
+export function makeScene({width,height,pixels},depth){
+  const hidden=hiddenLayer(width,height,pixels,depth);
+  const focal=Math.max(width,height)*.85,records=new Float32Array((depth.length+hidden.count)*STRIDE);
+  let k=0;
+  for(const [layer,z] of [depth,hidden.z].entries()){
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      const i=y*width+x,d=z[i];if(!d||pixels[4*i+3]<128)continue;
+      const l=z[x?i-1:i]||d,r=z[x+1<width?i+1:i]||d;
+      const t=z[y?i-width:i]||d,b=z[y+1<height?i+width:i]||d;
+      const limit=d*.045;
+      records[k++]=(x+.5-width/2)*d/focal;
+      records[k++]=(height/2-y-.5)*d/focal;records[k++]=-d;
+      records[k++]=clamp(derivative(l,d,r),-limit,limit);
+      records[k++]=clamp(derivative(t,d,b),-limit,limit);
+      records[k++]=.83;records[k++]=layer;
+      records[k++]=Math.max(Math.abs(r-l),Math.abs(t-b))>.06*d?1:0;
+    }
+  }
+  return {data:records.subarray(0,k),hidden:hidden.color,width,height,focal};
+}
+
+// Joint bilateral resampling aligns depth to nearby colour boundaries.
+export function alignDepth(source,map,width,height){
+  const out=new Float32Array(source.width*source.height);
+  for(let y=0;y<source.height;y++)for(let x=0;x<source.width;x++){
+    const i=y*source.width+x,k=i*4;
+    const px=(x+.5)*width/source.width-.5,py=(y+.5)*height/source.height-.5;
+    let sum=0,weights=0;
+    for(let oy=-2;oy<=2;oy++)for(let ox=-2;ox<=2;ox++){
+      const xx=clamp(x+ox,0,source.width-1),yy=clamp(y+oy,0,source.height-1);
+      const n=(xx+yy*source.width)*4;
+      const r=source.pixels[k]-source.pixels[n],g=source.pixels[k+1]-source.pixels[n+1],b=source.pixels[k+2]-source.pixels[n+2];
+      const spatial=(ox*ox+oy*oy)*.24;
+      const w=1/(1+spatial*spatial+(r*r+g*g+b*b)/250);
+      const sx=clamp(Math.round(px+ox*width/source.width),0,width-1);
+      const sy=clamp(Math.round(py+oy*height/source.height),0,height-1);
+      sum+=map[sy*width+sx]*w;weights+=w;
+    }
+    out[i]=sum/weights;
+  }
+  return metricDepth(out);
 }
